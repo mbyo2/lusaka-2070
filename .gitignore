@@ -1,0 +1,7 @@
+tools/
+builds/
+proof/*.mp4
+proof/playthrough/
+project/.godot/
+*.zip
+.DS_Store

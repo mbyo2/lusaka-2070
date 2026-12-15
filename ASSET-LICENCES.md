@@ -1,0 +1,12 @@
+# Asset licences
+- Godot Engine 4.3 — MIT, https://godotengine.org/license
+- ambientCG Asphalt001, Concrete001, Grass001 (1K JPG PBR: color/normal/roughness) — CC0 1.0, https://ambientcg.com/license — downloaded 15 Dec 2026 from ambientcg.com/get?file=<name>_1K-JPG.zip
+- All geometry, code, characters, cars, buildings: original procedural work in `project/scripts/main.gd`.
+- No GTA/Rockstar assets, names, logos, maps, vehicles or music. No copyrighted assets.
+Future assets rule: only CC0/CC-BY with licence + source URL recorded here before use; never ripped game assets.
+- Poly Haven (CC0 1.0, https://polyhaven.com/license) downloaded 15 Dec 2026, 1K glTF + 2K HDRI: modular_urban_apartments_facade, street_lamp_01/02, quiver_tree_01, covered_car, concrete_road_barrier, modular_street_seating, planter_box_01, plastic_crate_01, wooden_crate_01, barrel_03, modular_electricity_poles, painted_wooden_bench, cardboard_box_01, potted_plant_01; HDRI kloofendal_43d_clear_puresky; textures brick_wall_001, concrete_pavement_02, asphalt_02. Source: https://polyhaven.com/a/<slug>
+- Rejected for performance: jacaranda_tree (208MB bin), island_tree_02, tree_small_02 (101MB).
+- Mint CC0 1.0 (https://mint.gg/free-3d-models, no account) downloaded 15 Dec 2026: vehicles silver_sedan, brown_hatchback, white_suv, pickup_canopy, orange_minivan, yellow_taxi, red_suv, white_van; buildings brick-apartment-building, glass-office-building, modern-office-building, mid-rise-office-building, apartment-tower-block, downtown-storefront-row, barber-shop-building, car-mechanic-workshop. Source pages: https://mint.gg/free-3d-models/<slug>. Mint originals are AI-generated per Mint disclosure; generic designs, no brand replicas. Static meshes (no wheel rig).
+- Characters hero/executive/nurse/road_worker/businesswoman: generated with Ara 3D Gen (MIT tool, https://github.com/olatunde85/3d-gen) from MakeHuman CC0 dataset + skins, Mixamo-compatible rig, Walk/Idle/Run/Wave clips (CMU mocap retargets; commercial use allowed, motion data not resold alone). Licence text in export zip retained in project docs. NOT Mixamo/Sketchfab/CGTrader downloads (those need accounts — excluded by CEO no-account rule).
+- Poly Haven CC0 2K runtime PBR (4K sources exist): asphalt_02, concrete_pavement_02, brick_wall_001 diffuse/normal/rough/AO. TextureCan/3DTexel not used (Poly Haven equivalent CC0, direct API).
+- Sketchfab/CGTrader/Reallusion: not used — download requires account/licence check per asset.

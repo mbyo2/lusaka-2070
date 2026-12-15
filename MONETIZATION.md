@@ -1,0 +1,3 @@
+# Monetization (no pay-to-win)
+Free-to-play Android first (Zambia = Android-heavy), rewarded ads only (extra mission retry / cosmetic token), optional interstitial between missions capped, remove-ads IAP, cosmetic skins (car paint, outfits), premium story chapter pack, no loot boxes, no energy timers, no paid power. Web demo on itch.io free for discovery; Steam premium later if PC polish.
+Routes: Google Play ($25 dev account, his), AdMob account (his), itch.io free, later App Store ($99/yr, only after revenue). Ads SDK via Godot Android plugin (Poing/AdMob) at store-build stage; IAP via Play Billing. Revenue honest: ads pay per thousand views, need tens of thousands DAU for meaningful money — game is a long bet, not month-end $100M.
