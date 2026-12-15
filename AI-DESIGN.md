@@ -1,4 +1,4 @@
-# AI in Lusaka Streets
+# AI in Lusaka 2070
 - `project/scripts/ai_brain.gd`: NPC dialogue (Chanda guide assistant, Mutinta, Bwalya, Grace), endless mission generator, proxy client.
 - **No API key in client/repo.** Set `lusaka/ai_proxy_url` in project.godot to deployed backend (example `backend/ai-proxy-edge-function.ts`, Supabase Edge Function; key in server secrets only, rate-limit + moderate + cap tokens server-side).
 - Offline fallback: authored persona lines + procedural missions — fully playable with no key/network.

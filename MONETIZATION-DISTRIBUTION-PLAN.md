@@ -1,4 +1,4 @@
-# Lusaka Streets — monetization & distribution plan (15 Dec 2026)
+# Lusaka 2070 — monetization & distribution plan (15 Dec 2026)
 
 Think like a studio: one game is a lottery ticket; a *catalogue + audience + live updates*
 is a business. Millions come from (a) a hit, (b) long-tail sales across stores/regions,
@@ -17,7 +17,7 @@ category nobody owns. Sell the movement, not just missions.
   copies; Next Fest demo is the biggest free wishlist driver). Discord from day 1,
   creator keys to African + indie-city-game streamers, press kit, devlog weekly.
 - Launch beats: demo → Early Access (PC) → 1.0 + mobile → console ports → DLC districts
-  (Copperbelt, Livingstone/Victoria Falls, Eastern) → Lusaka Streets 2.
+  (Copperbelt, Livingstone/Victoria Falls, Eastern) → Lusaka 2070 sequel.
 
 ## Where to put it (fees checked Dec 2026 — re-verify at signup; accounts/fees are CEO's)
 | Platform | Upfront | Store cut | Role |

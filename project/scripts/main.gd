@@ -73,6 +73,18 @@ var minimap_dots: Array = []
 var minimap_panel: ColorRect
 var slider_rows: Array = []
 var stress_test := false
+var player_vy := 0.0
+var car_vy := 0.0
+var coyote_t := 0.0
+var jump_buffer_t := 0.0
+var crash_cooldown := 0.0
+var mint_faces: Array = []  # {face_x, side, z, z_span, height} for interior windows on real facades
+var static_colliders := 0
+var paint_mat: StandardMaterial3D
+var paint_names := ["Factory Silver","Copperbelt Copper","Neon Cyan","Matero Magenta","Movement Gold","Clinic Green","Revenge Red","Midnight Purple"]
+var paint_colors := [Color(1,1,1),Color(0.95,0.55,0.3),Color(0.35,0.9,1.0),Color(1.0,0.4,0.85),Color(1.0,0.8,0.25),Color(0.4,0.95,0.55),Color(1.0,0.3,0.28),Color(0.6,0.45,1.0)]
+var test_max_jump_y := 0.0
+var test_save_ok := false
 var tips := ["TIP: Rain cuts grip — brake early on Cairo Road.", "TIP: EXPOSE builds followers; hush money bleeds trust.", "TIP: Businesses pay honest wages and income every minute.", "TIP: Police bust only if they hold you close and slow — keep moving.", "TIP: F5 save, F9 load. Autosave fires every mission.", "STORY SO FAR: Chileshe of Matero avenges Mr Phiri — every corrupt name pays in court."]
 var shot := false
 var playthrough := false
@@ -96,11 +108,11 @@ var char_select: ColorRect
 var char_desc: Label
 var char_buttons: Array = []
 var characters := [
- {"name":"CHILESHE OF MATERO","model":"hero","role":"Revenge lead — balanced driver, fighter, movement builder.","stat":"Driving ★★★ · Charisma ★★★ · Repair ★★"},
- {"name":"NALEDI THE JOURNALIST","model":"businesswoman","role":"Evidence hunter — press access, truth broadcasts.","stat":"Driving ★★ · Charisma ★★★★ · Repair ★"},
- {"name":"GRACE THE NURSE","model":"nurse","role":"Clinic hero — community trust, stamina, healing.","stat":"Driving ★★ · Charisma ★★★ · Repair ★★"},
- {"name":"BWALYA THE ROAD WORKER","model":"road_worker","role":"Depot insider — strength, repairs, road knowledge.","stat":"Driving ★★★ · Charisma ★★ · Repair ★★★★"},
- {"name":"MUTINTA THE EXECUTIVE","model":"executive","role":"Business mind — negotiation, income, boardroom revenge.","stat":"Driving ★★ · Charisma ★★★★ · Repair ★"},
+ {"name":"CHILESHE OF MATERO","model":"hero","role":"Revenge lead — balanced driver, fighter, movement builder.","stat":"Driving ★★★ · Charisma ★★★ · Repair ★★","drive":3,"charisma":3,"repair":2},
+ {"name":"NALEDI THE JOURNALIST","model":"businesswoman","role":"Evidence hunter — press access, truth broadcasts.","stat":"Driving ★★ · Charisma ★★★★ · Repair ★","drive":2,"charisma":4,"repair":1},
+ {"name":"GRACE THE NURSE","model":"nurse","role":"Clinic hero — community trust, stamina, healing.","stat":"Driving ★★ · Charisma ★★★ · Repair ★★","drive":2,"charisma":3,"repair":2},
+ {"name":"BWALYA THE ROAD WORKER","model":"road_worker","role":"Depot insider — strength, repairs, road knowledge.","stat":"Driving ★★★ · Charisma ★★ · Repair ★★★★","drive":3,"charisma":2,"repair":4},
+ {"name":"MUTINTA THE EXECUTIVE","model":"executive","role":"Business mind — negotiation, income, boardroom revenge.","stat":"Driving ★★ · Charisma ★★★★ · Repair ★","drive":2,"charisma":4,"repair":1},
 ]
 var frames := 0
 var rng := RandomNumberGenerator.new()
@@ -147,18 +159,37 @@ func box(parent:Node, pos:Vector3, size:Vector3, material:Material, collide:=fal
 		body.add_child(cs); body.position = pos; body.rotation.y = rot_y; parent.add_child(body)
 	return mi
 
+func _static_box(pos:Vector3, size:Vector3, rot_y:=0.0) -> StaticBody3D:
+	var body := StaticBody3D.new(); var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new(); shape.size = size; cs.shape = shape
+	body.add_child(cs); body.position = pos; body.rotation.y = rot_y
+	body.collision_layer = 1; body.collision_mask = 0
+	add_child(body); static_colliders += 1; return body
+
+func _add_aabb_collider(n:Node3D, xz_shrink:=0.9, max_h:=999.0) -> AABB:
+	# Static collider matching a spawned model's world AABB (buildings/props were walk-through).
+	if n == null: return AABB()
+	var a := _model_aabb(n, n.transform)
+	if a.size == Vector3.ZERO: return a
+	var h := minf(a.size.y, max_h)
+	var size := Vector3(maxf(0.2,a.size.x*xz_shrink), h, maxf(0.2,a.size.z*xz_shrink))
+	_static_box(Vector3(a.position.x+a.size.x/2.0, a.position.y+h/2.0, a.position.z+a.size.z/2.0), size)
+	return a
+
 func cyl(parent:Node, pos:Vector3, r:float, h:float, material:Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new(); var cm := CylinderMesh.new()
 	cm.top_radius = r; cm.bottom_radius = r; cm.height = h; cm.material = material
 	mi.mesh = cm; mi.position = pos; parent.add_child(mi); return mi
 
-func spawn_model(slug:String, pos:Vector3, scale_f:=1.0, rot_y:=0.0) -> Node3D:
+func spawn_model(slug:String, pos:Vector3, scale_f:=1.0, rot_y:=0.0, collide:=false, xz_shrink:=0.9, max_h:=999.0) -> Node3D:
 	var path := "res://assets/models/%s/%s_1k.gltf" % [slug, slug]
 	var scene: PackedScene = load(path)
 	if scene == null: push_warning("missing model "+path); return null
 	var n: Node3D = scene.instantiate()
 	n.position = pos; n.rotation.y = rot_y; n.scale = Vector3.ONE * scale_f
-	add_child(n); return n
+	add_child(n)
+	if collide: _add_aabb_collider(n, xz_shrink, max_h)
+	return n
 
 
 func _lod(n:Node, dist:float) -> void:
@@ -201,7 +232,7 @@ func spawn_facade(pos:Vector3, rot_y:float) -> void:
 			c.position.x = 0.0; c.position.z = 0.0; c.position.y = max(0.0, c.position.y - 4.0)
 	print("FACADE kept=", n.get_child_count(), " first=", (n.get_child(0) as Node3D).position if n.get_child_count()>0 else Vector3.ZERO)
 	n.position = pos; n.rotation.y = rot_y; n.scale = Vector3.ONE * 0.78
-	add_child(n)
+	add_child(n); _static_box(pos + Vector3(0,4.5,0), Vector3(0.8,9.0,5.0), rot_y)
 
 func _ready() -> void:
 	rng.seed = 20261215
@@ -232,7 +263,9 @@ func _ready() -> void:
 			if a.begins_with("--pt-frames="): pt_frames_dir = a.trim_prefix("--pt-frames=")
 		print("PLAYTHROUGH_START renderer=", RenderingServer.get_current_rendering_method(), " time_scale=", Engine.time_scale)
 	player.collision_layer = 2; player.collision_mask = 1|4|8
-	car.collision_layer = 4; car.collision_mask = 1|2|4
+	car.collision_layer = 4; car.collision_mask = 1|2|8
+	police.collision_layer = 8; police.collision_mask = 1|2|4
+	for t in traffic: t.node.collision_layer = 8; t.node.collision_mask = 0
 	player.floor_snap_length = 0.4; car.floor_snap_length = 0.35
 	player.safe_margin = 0.08; car.safe_margin = 0.06
 
@@ -266,7 +299,7 @@ func _build_city() -> void:
 	var brick := pbr("res://assets/textures/brick_wall_001_diffuse_2k.jpg","res://assets/textures/brick_wall_001_nor_gl_2k.jpg","res://assets/textures/brick_wall_001_rough_2k.jpg", 7.0, "res://assets/textures/brick_wall_001_ao_2k.jpg")
 	brick.albedo_color = Color(0.92,0.86,0.8)
 	var grass := pbr("res://assets/textures/Grass001_1K-JPG_Color.jpg","res://assets/textures/Grass001_1K-JPG_NormalGL.jpg","res://assets/textures/Grass001_1K-JPG_Roughness.jpg", 50.0)
-	box(self, Vector3(0,-0.55,0), Vector3(220,1,220), grass, true)
+	box(self, Vector3(0,-0.45,0), Vector3(220,1,220), grass, true)  # top y=0.05 = road surface
 	# Road grid: Cairo-Road-inspired main avenue + cross streets
 	for x in [-60,-30,0,30,60]:
 		box(self, Vector3(x,0.01,0), Vector3(11,0.08,220), asphalt_mat)
@@ -276,11 +309,14 @@ func _build_city() -> void:
 			box(self, Vector3(i,0.07,x), Vector3(3.2,0.03,0.28), mat(Color(0.95,0.9,0.65)))
 	# Sidewalks
 	for x in [-60,-30,0,30,60]:
-		box(self, Vector3(x-6.4,0.08,0), Vector3(1.8,0.16,220), concrete)
-		box(self, Vector3(x+6.4,0.08,0), Vector3(1.8,0.16,220), concrete)
+		box(self, Vector3(x-6.4,0.055,0), Vector3(1.8,0.11,220), concrete)  # near-flush: no invisible curb sink
+		box(self, Vector3(x+6.4,0.055,0), Vector3(1.8,0.11,220), concrete)
 	# Buildings in blocks, warm Lusaka palette, lit windows
 	var palette := [Color(0.82,0.74,0.62),Color(0.72,0.55,0.42),Color(0.62,0.66,0.7),Color(0.85,0.8,0.72),Color(0.55,0.48,0.44),Color(0.7,0.62,0.5)]
 	var glass := mat(Color(0.12,0.18,0.24),0.08,0.85,Color(1.0,0.75,0.4),0.05)
+	var glass_lit := mat(Color(0.95,0.72,0.38),0.35,0.1,Color(1.0,0.72,0.35),0.9)
+	var glass_curtain := mat(Color(0.62,0.5,0.46),0.8)
+	var glass_mats := [glass, glass, glass_lit, glass_curtain]
 	for bx in [-45,-15,15,45,75,-75]:
 		for bz in [-45,-15,15,45,75,-75]:
 			if abs(bx) == 15: continue  # hero avenue: Mint photoreal buildings below
@@ -289,12 +325,19 @@ func _build_city() -> void:
 			var bmat: Material = brick if rng.randf() < 0.45 else mat(palette[rng.randi() % palette.size()], 0.88)
 			box(self, Vector3(bx,h/2.0,bz), Vector3(w,h,d), bmat, true)
 			box(self, Vector3(bx,h+0.35,bz), Vector3(w+0.7,0.7,d+0.7), mat(Color(0.32,0.3,0.3)))
-			# window strips
-			var floors := int(h / 3.2)
+			# window strips on all four faces, lit/curtained/dark mix, below roofline
+			var floors := int((h - 1.2) / 3.2)
 			for f in range(1, floors+1):
 				var y := f * 3.2 - 0.6
-				box(self, Vector3(bx, y, bz + d/2.0 + 0.06), Vector3(w*0.82, 0.95, 0.1), glass)
-				box(self, Vector3(bx, y, bz - d/2.0 - 0.06), Vector3(w*0.82, 0.95, 0.1), glass)
+				var gm: Material = glass_mats[rng.randi() % glass_mats.size()]
+				box(self, Vector3(bx, y, bz + d/2.0 + 0.06), Vector3(w*0.82, 0.95, 0.1), gm)
+				box(self, Vector3(bx, y, bz - d/2.0 - 0.06), Vector3(w*0.82, 0.95, 0.1), glass_mats[rng.randi() % glass_mats.size()])
+				box(self, Vector3(bx + w/2.0 + 0.06, y, bz), Vector3(0.1, 0.95, d*0.82), glass_mats[rng.randi() % glass_mats.size()])
+				box(self, Vector3(bx - w/2.0 - 0.06, y, bz), Vector3(0.1, 0.95, d*0.82), glass_mats[rng.randi() % glass_mats.size()])
+			# rooftop life at THIS building's real roof height (was fixed y: floating/buried)
+			cyl(self, Vector3(bx+3.5,h+1.8,bz-3.0), 1.15, 2.2, mat(Color(0.1,0.12,0.14),0.8))
+			box(self, Vector3(bx-3.8,h+1.15,bz+3.4), Vector3(1.7,0.9,1.2), mat(Color(0.62,0.66,0.7),0.55,0.5))
+			cyl(self, Vector3(bx,h+3.7,bz+4.5), 0.05, 6.0, mat(Color(0.3,0.32,0.36),0.4,0.8))
 			# shop awning + sign glow at street level
 			box(self, Vector3(bx,3.1,bz+d/2.0+1.1), Vector3(w*0.7,0.22,2.2), mat(Color(0.75,0.22,0.16),0.7))
 			box(self, Vector3(bx,4.0,bz+d/2.0+0.12), Vector3(w*0.55,0.8,0.12), mat(Color(0.05,0.18,0.3),0.4,0.1,Color(1.0,0.72,0.2),1.4))
@@ -304,7 +347,12 @@ func _build_city() -> void:
 		var side := 1.0 if i % 2 == 0 else -1.0
 		var slug: String = mint_buildings[i % mint_buildings.size()]
 		var sc := 7.0 if slug in ["downtown-storefront-row","barber-shop-building","car-mechanic-workshop"] else 11.0
-		spawn_glb("res://assets/models/buildings/%s.glb" % slug, Vector3(side*20.5, 0.0, -66 + i*12), sc*0.85, -PI/2.0*side, 160.0)
+		var bld := spawn_glb("res://assets/models/buildings/%s.glb" % slug, Vector3(side*20.5, 0.0, -66 + i*12), sc*0.85, -PI/2.0*side, 160.0)
+		if bld:
+			_ground_model(bld, 0.05)
+			var ba := _add_aabb_collider(bld, 0.96)
+			mint_faces.append({"face_x": ba.position.x if side > 0 else ba.position.x + ba.size.x,
+				"side": side, "z": ba.position.z + ba.size.z/2.0, "z_span": ba.size.z, "height": ba.size.y})
 	# Crosswalks + stop lines at every intersection (traffic/ped affordance, visual storytelling)
 	for ix in [-60,-30,0,30,60]:
 		for iz in [-60,-30,0,30,60]:
@@ -321,16 +369,12 @@ func _build_city() -> void:
 		bst.position = Vector3(sx2,3.05,sz2); bst.rotation.y = -PI/2.0*(1.0 if sx2>0 else -1.0)
 		bst.font_size = 72; bst.modulate = Color(0.4,0.95,1); add_child(bst)
 		cyl(self, Vector3(sx2*0.92,0.45,sz2+3.2), 0.34, 0.9, mat(Color(0.14,0.42,0.3),0.7))
+		_static_box(Vector3(sx2*0.92,0.45,sz2+3.2), Vector3(0.62,0.9,0.62))
 	for z in range(-84,85,12):
 		for sx3 in [-6.0,6.0]:
 			cyl(self, Vector3(sx3,0.42,z), 0.13, 0.84, mat(Color(0.85,0.65,0.1),0.45,0.55))
-	# Rooftop life: water tanks, AC units, antennas on procedural blocks
-	for bx in [-45,-15,15,45,75,-75]:
-		for bz in [-45,-15,15,45,75,-75]:
-			if abs(bx) == 15: continue
-			cyl(self, Vector3(bx+3.5,16.5,bz-3.0), 1.15, 2.2, mat(Color(0.1,0.12,0.14),0.8))
-			box(self, Vector3(bx-3.8,15.4,bz+3.4), Vector3(1.7,0.9,1.2), mat(Color(0.62,0.66,0.7),0.55,0.5))
-			cyl(self, Vector3(bx,19.5,bz+4.5), 0.05, 6.0, mat(Color(0.3,0.32,0.36),0.4,0.8))
+			_static_box(Vector3(sx3,0.42,z), Vector3(0.26,0.84,0.26))
+	# (rooftop tanks/AC/antennas now placed per-building at real roof height above)
 	# Market stalls near centre
 	for i in range(10):
 		var x := -22.0 + i * 4.6; var z := -24.0
@@ -354,6 +398,7 @@ func _build_city() -> void:
 		var x: float = [-66,-36,-6,6,36,66][rng.randi()%6] + rng.randf_range(-1,1)
 		var z := rng.randf_range(-100,100)
 		cyl(self, Vector3(x,1.6,z), 0.18, 3.2, trunk)
+		_static_box(Vector3(x,1.6,z), Vector3(0.4,3.2,0.4))
 		for k in range(3):
 			var s := MeshInstance3D.new(); var sm3 := SphereMesh.new()
 			sm3.radius = rng.randf_range(0.9,1.4); sm3.height = sm3.radius*2; sm3.material = leaf; s.mesh = sm3
@@ -361,42 +406,45 @@ func _build_city() -> void:
 	for x in [-30,0,30]:
 		for z in range(-90,91,30):
 			cyl(self, Vector3(x+6,3.2,z), 0.09, 6.4, mat(Color(0.25,0.27,0.3),0.5,0.6))
+			_static_box(Vector3(x+6,3.2,z), Vector3(0.24,6.4,0.24))
 			var lamp := MeshInstance3D.new(); var lm := SphereMesh.new(); lm.radius=0.28; lm.height=0.56
 			lm.material = mat(Color(1,0.85,0.55),0.3,0,Color(1,0.8,0.45),2.2); lamp.mesh=lm
 			lamp.position = Vector3(x+6,6.55,z); add_child(lamp)
 
 	# --- Photoreal CC0 props (Poly Haven) densifying the hero avenue ---
 	for z in range(-75, 76, 25):
-		spawn_model("street_lamp_01", Vector3(6.8, 0.1, z), 1.55, -PI/2.0)
-		spawn_model("street_lamp_01", Vector3(-6.8, 0.1, z+12), 1.55, PI/2.0)
+		spawn_model("street_lamp_01", Vector3(6.8, 0.1, z), 1.55, -PI/2.0, true, 0.25, 3.0)
+		spawn_model("street_lamp_01", Vector3(-6.8, 0.1, z+12), 1.55, PI/2.0, true, 0.25, 3.0)
 	for i in range(12):
 		var tx: float = 8.6 if i % 2 == 0 else -8.6
 		spawn_model("quiver_tree_01", Vector3(tx, 0.05, -70 + i*13), rng.randf_range(2.0,2.8), rng.randf()*TAU)
+		_static_box(Vector3(tx,1.5,-70 + i*13), Vector3(0.55,3.0,0.55))  # trunk only, canopy stays passable
 	# facade tiles on hero-block fronts (modular piece ~3.78w x 3.06h)
 	spawn_facade(Vector3(6.6, 0.0, 8.0), PI/2.0)
 	spawn_facade(Vector3(-6.6, 0.0, -2.0), -PI/2.0)
 	spawn_facade(Vector3(6.6, 0.0, -20.0), PI/2.0)
 	for i in range(6):
-		spawn_model("covered_car", Vector3(8.9 if i%2==0 else -8.9, 0.08, -55 + i*21), 1.0, 0.0 if i%2==0 else PI)
+		spawn_model("covered_car", Vector3(8.9 if i%2==0 else -8.9, 0.08, -55 + i*21), 1.0, 0.0 if i%2==0 else PI, true, 0.95)
 	for i in range(8):
-		spawn_model("concrete_road_barrier", Vector3(-7.6, 0.08, -48 + i*13), 1.0, PI/2.0)
-		spawn_model("planter_box_01", Vector3(7.4, 0.12, -42 + i*13), 1.6, 0.0)
-		spawn_model("painted_wooden_bench", Vector3(-7.5, 0.12, -36 + i*13), 1.5, PI/2.0)
+		spawn_model("concrete_road_barrier", Vector3(-7.6, 0.08, -48 + i*13), 1.0, PI/2.0, true, 0.95)
+		spawn_model("planter_box_01", Vector3(7.4, 0.12, -42 + i*13), 1.6, 0.0, true, 0.9)
+		spawn_model("painted_wooden_bench", Vector3(-7.5, 0.12, -36 + i*13), 1.5, PI/2.0, true, 0.9)
 	for i in range(10):
-		spawn_model("plastic_crate_01", Vector3(-20 + i*4.4, 0.15, -20.5), 2.2, rng.randf()*0.6)
-		spawn_model("wooden_crate_01", Vector3(-19 + i*4.4, 0.15, -27.5), 1.7, rng.randf()*0.6)
-		spawn_model("barrel_03", Vector3(-21 + i*4.6, 0.1, -22.2), 1.15, 0.0)
-		spawn_model("cardboard_box_01", Vector3(-18 + i*4.3, 0.12, -19.2), 1.8, rng.randf()*TAU)
+		spawn_model("plastic_crate_01", Vector3(-20 + i*4.4, 0.15, -20.5), 2.2, rng.randf()*0.6, true, 0.85)
+		spawn_model("wooden_crate_01", Vector3(-19 + i*4.4, 0.15, -27.5), 1.7, rng.randf()*0.6, true, 0.85)
+		spawn_model("barrel_03", Vector3(-21 + i*4.6, 0.1, -22.2), 1.15, 0.0, true, 0.85)
+		spawn_model("cardboard_box_01", Vector3(-18 + i*4.3, 0.12, -19.2), 1.8, rng.randf()*TAU, true, 0.85)
 	for i in range(8):
 		var rb := RigidBody3D.new(); rb.position = Vector3(-14 + i*3.5, 1.2, -17.5); rb.mass = 6.0
 		var cs2 := CollisionShape3D.new(); var bs := BoxShape3D.new(); bs.size = Vector3(0.8,0.8,0.8); cs2.shape = bs; rb.add_child(cs2)
 		var mi2 := MeshInstance3D.new(); var bm2 := BoxMesh.new(); bm2.size = Vector3(0.8,0.8,0.8)
 		bm2.material = mat(Color(0.55,0.4,0.25), 0.9); mi2.mesh = bm2; rb.add_child(mi2); add_child(rb)
 	for i in range(5):
-		spawn_model("potted_plant_01", Vector3(7.3, 0.12, -30 + i*16), 1.3, rng.randf()*TAU)
-		spawn_model("modular_street_seating", Vector3(-7.8, 0.12, -24 + i*18), 1.4, PI/2.0)
+		spawn_model("potted_plant_01", Vector3(7.3, 0.12, -30 + i*16), 1.3, rng.randf()*TAU, true, 0.7)
+		spawn_model("modular_street_seating", Vector3(-7.8, 0.12, -24 + i*18), 1.4, PI/2.0, true, 0.9)
 	for z in [-60, -20, 20, 60]:
 		spawn_model("modular_electricity_poles", Vector3(11.5, 0.0, z), 1.0, 0.0)
+		_static_box(Vector3(11.5,3.0,z), Vector3(0.35,6.0,0.35))  # pole trunk (kit AABB is a spread, not one pole)
 
 
 func _person(parent:Node, shirt:Color, pants:Color, skin:Color) -> Array:
@@ -414,7 +462,7 @@ func _person(parent:Node, shirt:Color, pants:Color, skin:Color) -> Array:
 func _build_player() -> void:
 	player = CharacterBody3D.new(); player.position = Vector3(2,0.2,24); add_child(player)
 	var cs := CollisionShape3D.new(); var cap := CapsuleShape3D.new(); cap.radius=0.38; cap.height=1.8
-	cs.shape=cap; cs.position.y=0.95; player.add_child(cs)
+	cs.shape=cap; cs.position.y=0.90; player.add_child(cs)  # capsule bottom = origin = feet
 	var hero_scene: PackedScene = load("res://assets/models/characters/hero.glb")
 	var hero: Node3D = hero_scene.instantiate(); hero.rotation.y = PI; player.add_child(hero); _lod(hero, 80.0); _play(hero, "Idle")
 	player.set_meta("model", hero)
@@ -439,11 +487,12 @@ func _ground_model(m:Node3D, clearance:=0.0) -> float:
 func _make_car(color:Color, model_slug:String="silver_sedan") -> CharacterBody3D:
 	var c := CharacterBody3D.new()
 	var cs := CollisionShape3D.new(); var shape := BoxShape3D.new(); shape.size=Vector3(1.9,1.1,4.4)
-	cs.shape=shape; cs.position.y=0.58; c.add_child(cs)
+	cs.shape=shape; cs.position.y=0.55; c.add_child(cs)  # collision bottom = origin = tyre contact
 	if model_slug != "":
 		var cs2: PackedScene = load("res://assets/models/mint/%s.glb" % model_slug)
 		if cs2:
-			var m: Node3D = cs2.instantiate(); m.scale = Vector3.ONE * 2.3; c.add_child(m); _ground_model(m); _lod(m, 130.0); c.set_meta("model", m); return c
+			var m: Node3D = cs2.instantiate(); m.scale = Vector3.ONE * 2.3; c.add_child(m); _ground_model(m); _lod(m, 130.0)
+			m.set_meta("base_y", m.position.y); c.set_meta("model", m); return c
 	var paint := mat(color,0.32,0.25); paint.clearcoat_enabled = true; paint.clearcoat = 1.0; paint.clearcoat_roughness = 0.12; paint.metallic_specular = 0.7
 	box(c, Vector3(0,0.62,0), Vector3(1.9,0.62,4.4), paint)
 	box(c, Vector3(0,1.18,-0.15), Vector3(1.7,0.58,2.2), mat(Color(0.1,0.16,0.22),0.12,0.7))
@@ -473,7 +522,7 @@ func _build_car() -> void:
 func _build_people() -> void:
 	for i in range(18):
 		var n := Node3D.new()
-		n.position = Vector3([-6.4,6.4,-36.4,36.4][i%4], 0.15, rng.randf_range(-80,80))
+		n.position = Vector3([-6.4,6.4,-36.4,36.4][i%4], 0.11, rng.randf_range(-80,80))
 		add_child(n)
 		var cast := ["executive","nurse","road_worker","businesswoman"]
 		var csc: PackedScene = load("res://assets/models/characters/%s.glb" % cast[i % cast.size()])
@@ -491,9 +540,9 @@ func _build_future_lusaka() -> void:
 	var neon := [Color(0,0.9,1), Color(1,0.2,0.8), Color(1,0.75,0.1), Color(0.2,1,0.5)]
 	for i in range(14):
 		var side := 1.0 if i%2==0 else -1.0
-		var sign := box(self, Vector3(side*12.5, rng.randf_range(6,13), -72+i*11), Vector3(0.25,2.2,5.5), mat(neon[i%4],0.3,0,neon[i%4],2.6))
+		var sign := box(self, Vector3(side*14.6, rng.randf_range(6,13), -72+i*11), Vector3(0.25,2.2,5.5), mat(neon[i%4],0.3,0,neon[i%4],2.6))
 		var tag := Label3D.new(); tag.text = ["LUSAKA 2070","SOLAR GRID","EV CHARGE","TRUTH FM","MEDI-DRONE","MAGLEV"][i%6]
-		tag.position = Vector3(side*12.2, sign.position.y, sign.position.z); tag.rotation.y = -PI/2.0*side
+		tag.position = Vector3(side*14.3, sign.position.y, sign.position.z); tag.rotation.y = -PI/2.0*side
 		tag.font_size = 96; tag.modulate = neon[i%4]; add_child(tag)
 	for i in range(6):
 		var d := Node3D.new(); d.position = Vector3(rng.randf_range(-25,25), rng.randf_range(14,22), rng.randf_range(-70,70)); add_child(d)
@@ -509,22 +558,31 @@ func _build_future_lusaka() -> void:
 			var cz := z if cx > 0 else z + 10
 			box(self, Vector3(cx,4.35,cz), Vector3(2.5,0.09,6.5), solar)
 			box(self, Vector3(cx,4.42,cz), Vector3(2.62,0.05,0.18), mat(Color(0.55,0.6,0.66),0.35,0.8))
-			for pz in [-2.9,2.9]: cyl(self, Vector3(cx,2.15,cz+pz), 0.09, 4.3, mat(Color(0.32,0.36,0.42),0.4,0.8))
+			for pz in [-2.9,2.9]:
+				cyl(self, Vector3(cx,2.15,cz+pz), 0.09, 4.3, mat(Color(0.32,0.36,0.42),0.4,0.8))
+				_static_box(Vector3(cx,2.15,cz+pz), Vector3(0.22,4.3,0.22))
 	for i in range(6):  # EV chargers
-		box(self, Vector3(6.9,0.8,-60+i*24), Vector3(0.5,1.6,0.5), mat(Color(0.1,0.5,0.35),0.4,0.3,Color(0.2,1,0.6),1.2))
+		box(self, Vector3(6.9,0.8,-60+i*24), Vector3(0.5,1.6,0.5), mat(Color(0.1,0.5,0.35),0.4,0.3,Color(0.2,1,0.6),1.2), true)
 	box(self, Vector3(15,11,0), Vector3(1.2,0.6,220), mat(Color(0.35,0.4,0.48),0.35,0.7))  # maglev guideway
-	for z in range(-100,101,25): cyl(self, Vector3(15,5.5,z), 0.45, 11.0, mat(Color(0.4,0.44,0.5),0.6,0.5))
-	for i in range(28):  # interior mapping: lit/dark/curtained fake rooms, occupants, TV flicker
-		var side2 := 1.0 if i%2==0 else -1.0
+	for z in range(-100,101,25):
+		cyl(self, Vector3(15,5.5,z), 0.45, 11.0, mat(Color(0.4,0.44,0.5),0.6,0.5))
+		_static_box(Vector3(15,5.5,z), Vector3(0.9,11.0,0.9))
+	for i in range(28):  # interior mapping ON the mint facades (was floating at x=±13.8 in mid-air)
+		if mint_faces.is_empty(): break
+		var face: Dictionary = mint_faces[i % mint_faces.size()]
+		var side2: float = face.side
 		var kind := i % 4
 		var wcol: Color = [Color(1,0.78,0.45),Color(0.08,0.1,0.16),Color(0.75,0.55,0.5),Color(0.55,0.75,1.0)][kind]
-		var win := box(self, Vector3(side2*13.8, 2.2+(i%4)*2.6, -72+i*5.4), Vector3(0.15,1.7,2.6),
+		var wy := minf(2.4 + float(i % 4) * 2.6, face.height - 1.2)
+		var wz: float = face.z + rng.randf_range(-0.32, 0.32) * face.z_span
+		var wx: float = face.face_x - side2 * 0.09
+		var win := box(self, Vector3(wx, wy, wz), Vector3(0.15,1.7,2.6),
 			mat(wcol,0.6,0,wcol, 0.0 if kind==1 else 1.15))
 		interior_windows.append({"node":win,"kind":kind,"phase":rng.randf()*TAU})
 		if kind == 0 or kind == 3:
-			box(self, Vector3(side2*13.68, 1.85+(i%4)*2.6, -72+i*5.4+rng.randf_range(-0.5,0.5)), Vector3(0.12,0.95,0.45), mat(Color(0.1,0.09,0.11)))
+			box(self, Vector3(wx - side2*0.12, wy-0.35, wz+rng.randf_range(-0.5,0.5)), Vector3(0.12,0.95,0.45), mat(Color(0.1,0.09,0.11)))
 		if kind == 2:
-			box(self, Vector3(side2*13.68, 2.2+(i%4)*2.6, -72+i*5.4-0.8), Vector3(0.12,1.7,0.8), mat(Color(0.55,0.28,0.3)))
+			box(self, Vector3(wx - side2*0.12, wy, wz-0.8), Vector3(0.12,1.7,0.8), mat(Color(0.55,0.28,0.3)))
 	# Discovery: 6 hidden evidence drives, no markers — environmental storytelling only
 	var ev_spots := [Vector3(-8.6,0.7,-58),Vector3(36.4,0.7,14),Vector3(-36.4,0.7,48),Vector3(8.6,0.7,66),Vector3(-22,0.7,-18),Vector3(52,0.7,-44)]
 	for i in range(ev_spots.size()):
@@ -540,13 +598,13 @@ func _build_future_lusaka() -> void:
 		pdm.material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		pd.mesh = pdm; pd.position = Vector3([-30,0,30][i%3]+rng.randf_range(-3.4,3.4), 0.085, rng.randf_range(-80,80))
 		pd.visible = false; add_child(pd); puddles.append(pd)
-	var poster := Label3D.new(); poster.text = "VALE LIED. PHIRI DIED.\nCHILESHE REMEMBERS."; poster.position = Vector3(12.4,4.5,-8)
+	var poster := Label3D.new(); poster.text = "VALE LIED. PHIRI DIED.\nCHILESHE REMEMBERS."; poster.position = Vector3(14.5,4.5,-8)
 	poster.rotation.y = -PI/2.0; poster.font_size = 110; poster.modulate = Color(1,0.85,0.2); add_child(poster)
 	for i in range(6):
 		var pst := Label3D.new()
 		pst.text = ["MEDICINE IS NOT FOR SALE","QUEUE KILLED PHIRI","VALE: WHERE IS THE MONEY?","MATERO REMEMBERS","EXPOSE THEM ALL","2070: OUR CITY"][i]
 		var ps := 1.0 if i%2==0 else -1.0
-		pst.position = Vector3(ps*12.6, 3.4, -52+i*19); pst.rotation.y = -PI/2.0*ps
+		pst.position = Vector3(ps*14.6, 3.4, -52+i*19); pst.rotation.y = -PI/2.0*ps
 		pst.font_size = 84; pst.modulate = [Color(1,0.85,0.2),Color(1,0.45,0.4),Color(0.4,0.95,1)][i%3]; add_child(pst)
 	var train := box(self, Vector3(15,12.1,-40), Vector3(2.6,2.0,26), mat(Color(0.85,0.9,0.95),0.2,0.6,Color(0,0.8,1),0.7))
 	train.name = "maglev_train"; drones.append({"node":train,"phase":0.0,"speed":14.0,"maglev":true})
@@ -563,6 +621,51 @@ func _build_audio() -> void:
 func _sfx(name:String) -> void:
 	if audio_players.has(name): audio_players[name].play()
 
+func _char_stat(key:String) -> int:
+	return int(characters[clampi(char_idx,0,characters.size()-1)].get(key, 3))
+
+func _apply_paint() -> void:
+	# Visible paint: tint the sedan's single textured surface (tyres/windows stay dark under multiply).
+	if paint_mat == null:
+		paint_mat = StandardMaterial3D.new()
+		paint_mat.metallic = 0.35; paint_mat.roughness = 0.3
+		paint_mat.clearcoat_enabled = true; paint_mat.clearcoat = 1.0; paint_mat.clearcoat_roughness = 0.12
+	var model_node: Node = car.get_meta("model") if car else null
+	if model_node == null: return
+	var src: Material = null
+	var stack: Array = [model_node]
+	while stack.size():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh and (n as MeshInstance3D).mesh.get_surface_count() > 0:
+			if src == null: src = (n as MeshInstance3D).mesh.surface_get_material(0)
+		for c in n.get_children(): stack.append(c)
+	if src is StandardMaterial3D:
+		paint_mat.albedo_texture = (src as StandardMaterial3D).albedo_texture
+		paint_mat.normal_enabled = (src as StandardMaterial3D).normal_enabled
+		paint_mat.normal_texture = (src as StandardMaterial3D).normal_texture
+	paint_mat.albedo_color = paint_colors[paint_idx % paint_colors.size()]
+	stack = [model_node]
+	while stack.size():
+		var n2: Node = stack.pop_back()
+		if n2 is MeshInstance3D: (n2 as MeshInstance3D).material_override = paint_mat
+		for c2 in n2.get_children(): stack.append(c2)
+
+func _repair_cost() -> int:
+	var cost := int(round(400.0 * (1.0 - _char_stat("repair") * 0.1)))  # Repair stat discount
+	if businesses.any(func(b): return b.name == "Repair workshop"): cost /= 2
+	return cost
+
+func _repair_car() -> void:
+	if car_health >= 99.0:
+		dialogue.text = "Car is already at %d%% — no repair needed." % int(car_health); return
+	var cost := _repair_cost()
+	if cash < cost:
+		dialogue.text = "Repair costs K%d (car %d%%). Earn via missions, then press F." % [cost, int(car_health)]; return
+	cash -= cost; car_health = 100.0
+	if smoke: smoke.emitting = false
+	dialogue.text = "Repaired to 100%% for K%d%s. Back to the revenge." % [cost, " (own workshop discount)" if businesses.any(func(b): return b.name == "Repair workshop") else ""]
+	_sfx("mission_complete"); Input.start_joy_vibration(0, 0.4, 0.7, 0.25)
+
 func _save_game() -> void:
 	var cfg := ConfigFile.new()
 	for k in ["cash","reputation","wanted","followers","mission_idx","xp","level","targets_exposed","car_health","day_t"]:
@@ -570,6 +673,15 @@ func _save_game() -> void:
 	cfg.set_value("save","businesses", businesses)
 	cfg.set_value("save","relationships", relationships); cfg.set_value("save","heat", heat)
 	cfg.set_value("save","evidence_found", evidence_found)
+	# completeness: character+stats, paint, weather/radio, choice/bust, positions, WHICH evidence taken
+	cfg.set_value("save","char_idx", char_idx); cfg.set_value("save","hero_name", hero_name)
+	cfg.set_value("save","paint_idx", paint_idx); cfg.set_value("save","weather", weather)
+	cfg.set_value("save","weather_t", weather_t); cfg.set_value("save","radio_idx", radio_idx)
+	cfg.set_value("save","choice_pending", choice_pending); cfg.set_value("save","bust_meter", bust_meter)
+	cfg.set_value("save","in_car", in_car); cfg.set_value("save","car_heading", car_heading)
+	cfg.set_value("save","player_pos", player.global_position); cfg.set_value("save","car_pos", car.global_position)
+	cfg.set_value("save","cam_yaw", cam_yaw); cfg.set_value("save","cam_pitch", cam_pitch)
+	cfg.set_value("save","evidence_taken", evidence.map(func(e): return bool(e.taken)))
 	cfg.save("user://lusaka2070_save.cfg"); _sfx("ui_click")
 func _load_game() -> void:
 	var cfg := ConfigFile.new()
@@ -580,6 +692,26 @@ func _load_game() -> void:
 	businesses = cfg.get_value("save","businesses",[])
 	relationships = cfg.get_value("save","relationships", relationships)
 	heat = float(cfg.get_value("save","heat", 0.0)); evidence_found = int(cfg.get_value("save","evidence_found", 0))
+	paint_idx = int(cfg.get_value("save","paint_idx", 0)); _apply_paint()
+	weather = str(cfg.get_value("save","weather", "clear")); weather_t = float(cfg.get_value("save","weather_t", 0.0))
+	radio_idx = int(cfg.get_value("save","radio_idx", 0))
+	choice_pending = bool(cfg.get_value("save","choice_pending", false))
+	bust_meter = float(cfg.get_value("save","bust_meter", 0.0))
+	car_heading = float(cfg.get_value("save","car_heading", 0.0)); car.rotation.y = car_heading; car_speed = 0.0
+	cam_yaw = float(cfg.get_value("save","cam_yaw", cam_yaw)); cam_pitch = float(cfg.get_value("save","cam_pitch", cam_pitch))
+	if cfg.has_section_key("save","car_pos"): car.global_position = cfg.get_value("save","car_pos")
+	if cfg.has_section_key("save","player_pos"): player.global_position = cfg.get_value("save","player_pos")
+	in_car = bool(cfg.get_value("save","in_car", false)); player.visible = not in_car
+	var taken: Array = cfg.get_value("save","evidence_taken", [])
+	if taken.size() == evidence.size():
+		evidence_found = 0
+		for i in range(evidence.size()):
+			evidence[i].taken = bool(taken[i]); evidence[i].node.visible = not evidence[i].taken
+			if evidence[i].taken: evidence_found += 1
+	var saved_char := int(cfg.get_value("save","char_idx", char_idx))
+	if saved_char != char_idx or str(cfg.get_value("save","hero_name","")) != hero_name:
+		_apply_character(saved_char, false)
+	hero_name = str(cfg.get_value("save","hero_name", hero_name))
 	_next_checkpoint(); _sfx("ui_click")
 	dialogue.text = "Loaded. STORY SO FAR: Chileshe, Chapter %d, %d followers — revenge continues." % [mini(10, mission_idx/2+1), followers]
 
@@ -642,7 +774,7 @@ func _build_hud() -> void:
 	for i in range(14):  # pooled minimap dots: player, objective, traffic, police
 		var dot := ColorRect.new(); dot.size = Vector2(7,7); dot.color = Color.WHITE; layer.add_child(dot); minimap_dots.append(dot)
 	var help := Label.new(); help.position=Vector2(28,660); help.add_theme_font_size_override("font_size",17)
-	help.text = "WASD move/drive • E car • T talk • B business • R radio • P phone • G cosmetics • 1/2 choice • Mouse camera"
+	help.text = "WASD move/drive • Space jump/brake • E car • T talk • B business • F repair • G paint • R radio • P phone • 1/2 choice"
 	help.add_theme_color_override("font_color", Color.WHITE); layer.add_child(help)
 
 func _build_menu() -> void:
@@ -670,7 +802,16 @@ func _build_menu() -> void:
 		menu.add_child(sl); slider_rows.append(sl)
 		var lb := Label.new(); lb.text = labels[i]; lb.position = Vector2(800,556+i*24); lb.add_theme_font_size_override("font_size",17)
 		lb.add_theme_color_override("font_color", Color(1,0.85,0.35)); menu.add_child(lb); slider_rows.append(lb)
-func _apply_setting(idx:int, v:float) -> void:
+func _sync_settings_ui() -> void:
+	# Sliders must reflect loaded/programmatic settings, not hardcoded defaults.
+	if slider_rows.size() < 11: return
+	var vals := [float(settings.quality)/2.0, float(settings.volume),
+		(float(settings.sensitivity)-0.4)/1.6, (float(settings.subtitle)-14.0)/16.0,
+		float(settings.difficulty)/2.0, (float(settings.traffic)-0.4)/1.4]
+	for i in range(6):
+		(slider_rows[i*2] as HSlider).set_value_no_signal(clampf(vals[i],0.0,1.0)*100.0)
+
+func _apply_setting(idx:int, v:float, save:=true) -> void:
 	match idx:
 		0:
 			settings.quality = int(round(v*2)); sun.directional_shadow_max_distance = [70.0,130.0,190.0][settings.quality]
@@ -685,7 +826,8 @@ func _apply_setting(idx:int, v:float) -> void:
 			settings.difficulty = int(round(v*2))
 		5:
 			settings.traffic = 0.4+v*1.4
-	_save_settings(); _refresh_menu()
+	if save: _save_settings()
+	_refresh_menu()
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	for k in settings: cfg.set_value("settings", k, settings[k])
@@ -694,9 +836,18 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://lusaka2070_settings.cfg") == OK:
 		for k in settings: settings[k] = cfg.get_value("settings", k, settings[k])
-	_apply_setting(0, float(settings.quality)/2.0); _apply_setting(1, float(settings.volume))
+	# apply EVERY persisted setting (was quality+volume only), then sync sliders + HUD
+	_apply_setting(0, float(settings.quality)/2.0, false); _apply_setting(1, float(settings.volume), false)
+	_apply_setting(2, (float(settings.sensitivity)-0.4)/1.6, false)
+	_apply_setting(3, (float(settings.subtitle)-14.0)/16.0, false)
+	_apply_setting(4, float(settings.difficulty)/2.0, false)
+	_apply_setting(5, (float(settings.traffic)-0.4)/1.4, false)
+	env.environment.adjustment_contrast = 1.18 if settings.contrast else 1.05
+	hud.visible = bool(settings.hud); mission_label.visible = bool(settings.hud)
+	_sync_settings_ui()
 func _refresh_menu() -> void:
 	if menu_content == null: return
+	_sync_settings_ui()
 	for r in slider_rows: r.visible = menu_page == "SETTINGS"
 	var ch := mini(10, mission_idx/2+1)
 	match menu_page:
@@ -717,9 +868,9 @@ func _refresh_menu() -> void:
 		"MISSIONS":
 			menu_content.text = "MISSIONS\n" + "\n".join(missions.map(func(m): return ("✓ " if missions.find(m)<mission_idx else "• ")+m.name))
 		"CHARACTER":
-			menu_content.text = hero_name.to_upper() + "\nLevel %d · XP %d · Rep %d · Wanted ★%d\nRelationships: Naledi %d · Grace %d · Mutinta %d · Mumba %d (%s)\nHeat %.0f/100 — expose/crash raises it, community trust cools it" % [level,xp,reputation,wanted,relationships.Naledi,relationships.Grace,relationships.Mutinta,relationships.Mumba,"redeemable" if relationships.Mumba>=30 else "cornered",heat]
+			menu_content.text = hero_name.to_upper() + "\n" + str(characters[char_idx].stat) + " (applied: driving/charisma/repair)\nLevel %d · XP %d · Rep %d · Wanted ★%d\nRelationships: Naledi %d · Grace %d · Mutinta %d · Mumba %d (%s)\nHeat %.0f/100 — expose/crash raises it, community trust cools it" % [level,xp,reputation,wanted,relationships.Naledi,relationships.Grace,relationships.Mutinta,relationships.Mumba,"redeemable" if relationships.Mumba>=30 else "cornered",heat]
 		"INVENTORY":
-			menu_content.text = "INVENTORY\nEvidence ledger · Phone · Radio · Cosmetic paint #%d\nCar health %d%% · Cash K%d" % [paint_idx,int(car_health),cash]
+			menu_content.text = "INVENTORY\nEvidence ledger (%d/6) · Phone · Radio\nPaint: %s (G, K300) · Repair F: K%d\nCar health %d%% · Cash K%d" % [evidence_found,paint_names[paint_idx % paint_names.size()],_repair_cost(),int(car_health),cash]
 		"BUSINESSES":
 			menu_content.text = "BUSINESSES\nOwned: %s\nBuy: stall K1000 · minibus K5000 · workshop K12000 (B)" % [", ".join(businesses.map(func(b): return b.name)) if businesses.size() else "none yet"]
 		"SETTINGS":
@@ -755,6 +906,10 @@ func _highlight_character(i:int) -> void:
 	_sfx("ui_click")
 
 func _confirm_character() -> void:
+	_apply_character(char_idx, true)
+
+func _apply_character(i:int, announce:=true) -> void:
+	char_idx = clampi(i, 0, characters.size()-1)
 	var c: Dictionary = characters[char_idx]
 	hero_name = c.name.capitalize()
 	var old: Node = player.get_meta("model")
@@ -763,8 +918,9 @@ func _confirm_character() -> void:
 	var m: Node3D = scene.instantiate(); m.rotation.y = PI; player.add_child(m); _lod(m, 80.0); _play(m, "Idle")
 	player.set_meta("model", m)
 	char_select.visible = false
-	dialogue.text = "%s — pa Lusaka 2070. Mr Phiri died in their queue. Every corrupt name pays." % hero_name
-	_sfx("mission_complete")
+	if announce:
+		dialogue.text = "%s — pa Lusaka 2070. %s Mr Phiri died in their queue. Every corrupt name pays." % [hero_name, c.stat]
+		_sfx("mission_complete")
 	print("CHARACTER_SELECTED ", hero_name)
 
 func _toggle_menu() -> void:
@@ -807,7 +963,7 @@ func _input(event: InputEvent) -> void:
 			var d: float = player.global_position.distance_to(n.node.position)
 			if d < bd: bd = d; best = n
 		var npc_name: String = best.get("name", "Chanda")
-		if relationships.has(npc_name): relationships[npc_name] = mini(100, relationships[npc_name] + 2)
+		if relationships.has(npc_name): relationships[npc_name] = mini(100, relationships[npc_name] + 1 + _char_stat("charisma")/2)
 		ai.talk(npc_name, "Hello, any work or advice?", {"cash": cash, "mission": mission_idx}, func(reply: String, mode: String) -> void:
 			dialogue.text = "%s (%s, bond %d): %s" % [npc_name, mode, relationships.get(npc_name,0), reply])
 	if event is InputEventKey and event.pressed and event.keycode in [KEY_ESCAPE, KEY_M]:
@@ -824,12 +980,16 @@ func _input(event: InputEvent) -> void:
 		if not audio_players.radio_music.playing: audio_players.radio_music.play()
 	if event is InputEventKey and event.pressed and event.keycode == KEY_P:
 		dialogue.text = "📱 Naledi (bond %d): evidence safe. Grace (%d): clinic queue %s. Mumba (%d): %s. Targets %d/%d · Heat %.0f · %s." % [relationships.Naledi, relationships.Grace, "shorter, thanks to you" if reputation > 30 else "still long", relationships.Mumba, "I can testify" if relationships.Mumba>=30 else "don't call me", targets_exposed, revenge_targets.size(), heat, weather]
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F:
+		_repair_car()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and not in_car:
+		jump_buffer_t = 0.15  # buffered jump, consumed in physics with coyote time
 	if event is InputEventKey and event.pressed and event.keycode == KEY_G:
-		# Ethical cosmetics sink: paint/underglow with in-game cash; DLC district is paid expansion, never pay-to-win
+		# Ethical cosmetics sink: visible paint with in-game cash; DLC district is paid expansion, never pay-to-win
 		if cash >= 300:
-			cash -= 300; paint_idx += 1
-			dialogue.text = "Cosmetic paint #%d fitted (K300). DLC: Copperbelt district — cosmetic/story expansion, no power sold." % paint_idx
-		else: dialogue.text = "Garage cosmetics K300 paint. Earn honestly; no loot boxes, no pay-to-win."
+			cash -= 300; paint_idx = (paint_idx + 1) % paint_colors.size(); _apply_paint()
+			dialogue.text = "Paint fitted: %s (K300). DLC: Copperbelt district — cosmetic/story expansion, no power sold." % paint_names[paint_idx]
+		else: dialogue.text = "Garage paint K300 (now: %s). Earn honestly; no loot boxes, no pay-to-win." % paint_names[paint_idx % paint_names.size()]
 	if choice_pending and event is InputEventKey and event.pressed and event.keycode in [KEY_1, KEY_2]:
 		choice_pending = false
 		if event.keycode == KEY_1:
@@ -843,7 +1003,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_E:
 		if in_car:
 			in_car = false; player.visible = true
-			player.global_position = car.global_position + Vector3(2.2,0.3,0)
+			player.global_position = car.global_position + Vector3(2.2,0.05,0); player_vy = 0.0
 		elif player.global_position.distance_to(car.global_position) < 4.0:
 			in_car = true; player.visible = false
 
@@ -940,7 +1100,8 @@ func _physics_process(delta: float) -> void:
 		if playthrough:
 			_pt_drive(delta)
 		elif not demo:
-			if Input.is_key_pressed(KEY_W): car_speed = min(car_speed + delta*11.0, (15.0 if car_health < 45.0 else 24.0) * (0.82 if weather=="rain" else 1.0))
+			var drive_mul := 0.85 + _char_stat("drive") * 0.1  # Driving stat: accel + top speed
+			if Input.is_key_pressed(KEY_W): car_speed = min(car_speed + delta*11.0*drive_mul, (15.0 if car_health < 45.0 else 24.0*drive_mul) * (0.82 if weather=="rain" else 1.0))
 			elif Input.is_key_pressed(KEY_S): car_speed = max(car_speed - delta*14.0, -8.0)
 			else: car_speed = move_toward(car_speed, 0.0, delta*4.0)
 			if Input.is_key_pressed(KEY_SPACE): car_speed = move_toward(car_speed, 0.0, delta*26.0)
@@ -954,19 +1115,28 @@ func _physics_process(delta: float) -> void:
 		var on_road := [ -60,-30,0,30,60 ].any(func(x): return abs(car.global_position.x-x)<6.0 or abs(car.global_position.z-x)<6.0)
 		var traction := (0.78 if weather=="rain" else 1.0) * (1.0 if on_road else 0.72)  # grass/mud drag, terrain handling
 		car_speed = clampf(car_speed, -9.0, 26.0)
-		car.velocity = Vector3(sin(car_heading), -2, cos(car_heading)) * car_speed * traction
+		car_vy = -2.0 if car.is_on_floor() else maxf(car_vy - 22.0*delta, -30.0)
+		car.velocity = Vector3(sin(car_heading), 0, cos(car_heading)) * car_speed * traction
+		car.velocity.y = car_vy
 		var steer_now := (1.0 if Input.is_key_pressed(KEY_A) else 0.0) - (1.0 if Input.is_key_pressed(KEY_D) else 0.0)
 		car.rotation.z = lerpf(car.rotation.z, clampf(steer_now*abs(car_speed)*0.0035, -0.07, 0.07), 0.1)  # body roll from steering load
 		car.rotation.x = lerpf(car.rotation.x, clampf(-car_speed*0.0009, -0.03, 0.03), 0.06)  # accel squat / brake dive
 		var model_node: Node3D = car.get_meta("model")
-		if model_node: model_node.position.y += sin(Time.get_ticks_msec()*0.02)*0.004*minf(1.0,abs(car_speed)/10.0)  # suspension bob
+		if model_node:  # suspension bob AROUND grounded base (was += every frame: unbounded drift)
+			var bob := sin(Time.get_ticks_msec()*0.02)*0.014*minf(1.0,abs(car_speed)/10.0)
+			model_node.position.y = float(model_node.get_meta("base_y", 0.0)) + bob
 		car.move_and_slide()
-		if car.get_slide_collision_count() > 0 and abs(car_speed) > 6.0:
+		crash_cooldown = maxf(0.0, crash_cooldown - delta)
+		var hit_wall := false
+		for ci in range(car.get_slide_collision_count()):
+			if abs(car.get_slide_collision(ci).get_normal().y) < 0.7: hit_wall = true
+		if hit_wall and abs(car_speed) > 6.0 and crash_cooldown <= 0.0:
+			crash_cooldown = 0.8
 			Input.start_joy_vibration(0, 0.9, 1.0, 0.3)
 			car_health = maxf(5.0, car_health - abs(car_speed) * 1.1); car_speed *= 0.45
 			if reputation > 0: reputation -= 1
 			heat = minf(100.0, heat + 8.0)
-			dialogue.text = "Crash! Car health %d%%. Workshop repair K400 (press B near businesses after earning)." % int(car_health)
+			dialogue.text = "Crash! Car health %d%%. Press F to repair (K%d)." % [int(car_health), _repair_cost()]
 		player.global_position = car.global_position
 	else:
 		var speed := 8.5 if Input.is_key_pressed(KEY_SHIFT) else 4.6
@@ -977,9 +1147,18 @@ func _physics_process(delta: float) -> void:
 			_play(player.get_meta("model"), "Run" if speed > 6.0 else "Walk", speed/4.6)
 		player.velocity = input_dir * speed * (0.85 if weather=="rain" else 1.0)
 		player.velocity = player.velocity.limit_length(11.0)
-		player.velocity.y = -6.0
-		if Input.is_key_pressed(KEY_SPACE) and player.is_on_floor(): player.velocity.y = 5.5
+		if player.is_on_floor():
+			coyote_t = 0.12
+			if player_vy < 0.0: player_vy = -2.0  # ground stick, not a slam
+		else:
+			coyote_t = maxf(0.0, coyote_t - delta)
+			player_vy = maxf(player_vy - 22.0*delta, -30.0)
+		jump_buffer_t = maxf(0.0, jump_buffer_t - delta)
+		if jump_buffer_t > 0.0 and coyote_t > 0.0:
+			player_vy = 7.4; jump_buffer_t = 0.0; coyote_t = 0.0
+		player.velocity.y = player_vy
 		player.move_and_slide()
+		test_max_jump_y = maxf(test_max_jump_y, player.global_position.y)
 		if input_dir.length() <= 0.01: _play(player.get_meta("model"), "Idle")
 	# NPCs + traffic
 	for n in npcs:
@@ -1011,12 +1190,14 @@ func _physics_process(delta: float) -> void:
 		var bm: StandardMaterial3D = t.brake.mesh.material
 		bm.emission_energy_multiplier = 3.2 if braking else 0.35  # brake lights tell the story
 		t.node.position.z += t.dir * t.cur * delta
+		var tmodel: Node3D = t.node.get_meta("model")
+		if tmodel: tmodel.position.y = float(tmodel.get_meta("base_y",0.0)) + sin(Time.get_ticks_msec()*0.018 + t.node.position.z)*0.01*minf(1.0,t.cur/10.0)
 		if abs(t.node.position.z) > 105: t.node.position.z = -105.0 * t.dir
 		# Police: chase at wanted>=2, bust meter fills when close & slow; escape by distance/rep
 	if wanted >= 2:
 		var to_p: Vector3 = (car.global_position if in_car else player.global_position) - police.global_position
 		police.rotation.y = atan2(to_p.x, to_p.z)
-		police.velocity = to_p.normalized() * (11.5 + heat*0.045 + float(settings.difficulty)*1.2); police.velocity.y = -2.0; police.move_and_slide()
+		police.velocity = to_p.normalized() * (11.5 + heat*0.045 + float(settings.difficulty)*1.2); police.velocity.y = -2.0 if police.is_on_floor() else -12.0; police.move_and_slide()
 		if to_p.length() < 6.0 and (not in_car or abs(car_speed) < 4.0):
 			bust_meter += delta
 			if bust_meter > 3.0:
@@ -1024,9 +1205,9 @@ func _physics_process(delta: float) -> void:
 				dialogue.text = "Busted on framed charges: K500 bail. Movement pays it, trust holds."
 		else: bust_meter = maxf(0.0, bust_meter - delta)
 	# anti-clipping/fallthrough guards + dynamic traffic spawn near player view
-	if player.global_position.y < -5.0: player.global_position = Vector3(2,0.4,24)
-	if car.global_position.y < 0.0: car.global_position.y = 0.05; car.velocity.y = 0.0  # anti-clip lift
-	if car.global_position.y > 3.0: car.global_position.y = 0.05; car.velocity = Vector3.ZERO; car_speed = 0.0  # anti-launch cap
+	if player.global_position.y < -5.0: player.global_position = Vector3(2,0.4,24); player_vy = 0.0
+	if car.global_position.y < -0.02: car.global_position.y = 0.05; car_vy = 0.0  # anti-clip lift to road top
+	if car.global_position.y > 3.0: car.global_position.y = 0.05; car.velocity = Vector3.ZERO; car_speed = 0.0; car_vy = 0.0  # anti-launch cap
 	for t in traffic:
 		if abs(t.node.position.z) > 105:
 			t.node.position.z = player.global_position.z - 95.0 * t.dir  # respawn proximity, density over scale
@@ -1043,8 +1224,9 @@ func _physics_process(delta: float) -> void:
 		var here := car.global_position if in_car else player.global_position
 		if Vector2(here.x,here.z).distance_to(Vector2(target.x,target.z)) < 3.4:
 			cash += int(missions[mission_idx].pay)
-			reputation += int(missions[mission_idx].get("rep", 5))
-			followers += int(missions[mission_idx].get("fol", 2))
+			var charisma_mul := 1.0 + (_char_stat("charisma") - 3) * 0.1  # Charisma stat
+			reputation += int(round(int(missions[mission_idx].get("rep", 5)) * charisma_mul))
+			followers += int(round(int(missions[mission_idx].get("fol", 2)) * charisma_mul))
 			wanted = clampi(wanted + int(missions[mission_idx].get("wanted", 0)), 0, 5)
 			xp += 40 + int(missions[mission_idx].pay) / 20
 			if xp >= level * 120: level += 1; dialogue.text = "LEVEL %d — driving/charisma up. " % level
@@ -1109,15 +1291,51 @@ func _physics_process(delta: float) -> void:
 		var finite := is_finite(car.global_position.x) and car.global_position.y > -1.0
 		print("STRESS_TEST ", "PASS" if finite else "FAIL", " car=", car.global_position, " speed=", car_speed, " health=", car_health)
 		get_tree().quit()
-	if physics_test and frames == 90:
+	if physics_test and frames == 30:
+		# save/settings roundtrip: mutate -> save -> scramble -> load -> assert -> restore + delete test save
+		cash = 1234; paint_idx = 3; _apply_paint(); _apply_character(3, false)
+		evidence[0].taken = true; evidence[0].node.visible = false; evidence_found = 1
+		weather = "rain"; car.global_position = Vector3(5,0.05,5); car_heading = 1.2
+		settings.volume = 0.33; settings.sensitivity = 1.7; settings.traffic = 0.6; _save_settings()
+		_save_game()
+		cash = 0; paint_idx = 0; _apply_paint(); _apply_character(0, false)
+		evidence[0].taken = false; evidence[0].node.visible = true; evidence_found = 0
+		weather = "clear"; car.global_position = Vector3(-2,0.05,18); car_heading = 0.0
+		settings.volume = 0.8; settings.sensitivity = 1.0; settings.traffic = 1.0
+		_load_game(); _load_settings()
+		test_save_ok = cash == 1234 and paint_idx == 3 and char_idx == 3 and evidence[0].taken \
+			and evidence_found == 1 and weather == "rain" and abs(car_heading - 1.2) < 0.01 \
+			and car.global_position.distance_to(Vector3(5,0.05,5)) < 0.1 \
+			and abs(float(settings.volume) - 0.33) < 0.01 and abs(float(settings.sensitivity) - 1.7) < 0.05 \
+			and abs((slider_rows[2] as HSlider).value - 33.0) < 1.5
+		print("SAVE_TEST ", "PASS" if test_save_ok else "FAIL", " cash=", cash, " paint=", paint_idx, " char=", char_idx, " evidence=", evidence_found)
+		cash = 0; paint_idx = 0; _apply_paint(); _apply_character(0, false)
+		evidence[0].taken = false; evidence[0].node.visible = true; evidence_found = 0
+		weather = "clear"; car.global_position = Vector3(-2,0.05,18); car.rotation.y = 0.0; car_heading = 0.0
+		settings.volume = 0.8; settings.sensitivity = 1.0; settings.traffic = 1.0; _save_settings(); _sync_settings_ui()
+		DirAccess.remove_absolute(OS.get_user_data_dir() + "/lusaka2070_save.cfg")
+	if physics_test and frames == 20:
+		jump_buffer_t = 0.15  # scripted jump: prove a real arc, not a 1-frame hop
+	if physics_test and frames == 150:
 		var ok := true; var msgs := []
 		for t in traffic + [{"node": car}, {"node": police}]:
 			var m: Node3D = t.node.get_meta("model")
 			var a := _model_aabb(m, m.global_transform)
-			msgs.append("%s min_y=%.3f" % [t.node.name, a.position.y])
-			if a.position.y < -0.03: ok = false
-		if not player.is_on_floor() and not in_car: msgs.append("player airborne y=%.2f" % player.global_position.y)
-		print("PHYSICS_TEST ", "PASS" if ok else "FAIL", " ", " | ".join(msgs), " car_y=", car.global_position.y, " player_y=", player.global_position.y)
+			msgs.append("min_y=%.3f" % a.position.y)
+			if a.position.y < 0.0 or a.position.y > 0.12: ok = false
+		var cmodel: Node3D = car.get_meta("model")
+		var drift: float = absf(cmodel.position.y - float(cmodel.get_meta("base_y",0.0)))
+		if drift > 0.03: ok = false
+		if test_max_jump_y < 0.7: ok = false
+		if not player.is_on_floor(): ok = false
+		if abs(player.global_position.y - 0.05) > 0.06: ok = false
+		if abs(car.global_position.y - 0.05) > 0.06: ok = false
+		if mint_faces.size() != 12: ok = false
+		if static_colliders < 150: ok = false
+		if not test_save_ok: ok = false
+		print("PHYSICS_TEST ", "PASS" if ok else "FAIL", " ", " | ".join(msgs),
+			" car_y=%.3f player_y=%.3f jump_max_y=%.3f susp_drift=%.4f colliders=%d mint_faces=%d" % [
+			car.global_position.y, player.global_position.y, test_max_jump_y, drift, static_colliders, mint_faces.size()])
 		get_tree().quit()
 	if demo and frames > 370:
 		print("DEMO_DONE cash=", cash)
@@ -1236,8 +1454,8 @@ func _pt_update(delta: float) -> void:
 			cash -= 1000; businesses.append({"name":"Market stall","income":12})
 			dialogue.text = "Bought: Market stall (K1000, +K12/min, honest wages). Buy back the streets."
 		if cash >= 900 and paint_idx == 0 and t > 300.0 and _pt_once("cosmetic"):
-			cash -= 300; paint_idx += 1
-			dialogue.text = "Cosmetic paint #%d fitted (K300). No loot boxes, no pay-to-win." % paint_idx
+			cash -= 300; paint_idx = (paint_idx + 1) % paint_colors.size(); _apply_paint()
+			dialogue.text = "Paint fitted: %s (K300). No loot boxes, no pay-to-win." % paint_names[paint_idx]
 		if t >= 240.0 and _pt_once("save"): _save_game(); dialogue.text = "Saved — checkpoint written (F5)."
 		if t >= 360.0 and _pt_once("hud_off"):
 			settings.hud = false; hud.visible = false; mission_label.visible = false

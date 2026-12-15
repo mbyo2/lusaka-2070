@@ -4,8 +4,8 @@ Original Godot 4.8 (latest stable, 10 Dec 2026) open-street prototype inspired b
 
 ## Play
 - Open `project/project.godot` in Godot 4.8 (latest stable, 10 Dec 2026)+, Run.
-- WASD move/drive, Shift run, E enter/exit car, mouse-drag camera, Space brake/jump.
-- 4 paid missions (K150–K400), day cycle clock, traffic, pedestrians, market, streetlights.
+- WASD move/drive, Shift run/drift, E enter/exit car, Space jump/brake, F repair car, G paint, mouse-drag camera.
+- 8 revenge missions + endless AI jobs, day/night, weather, traffic, pedestrians, market, police/heat, businesses, save/load.
 
 ## Proof
 - `proof/screenshot-03.png`, `proof/demo.mp4` (scripted walk→drive capture on software renderer).
@@ -35,3 +35,16 @@ Gap analysis vs GTA VI developer lessons + fixes shipped: GTA6-LESSONS-GAP-ANALY
 - Driving: handbrake drift (Shift in car), body roll/squat, speedometer; minimap; settings sliders only on Settings page; Map grid.
 - Story: Chileshe of Matero avenges Mr Phiri — every corrupt name pays (court/assets/elections). 8 missions, 10 chapters/72h designed (ROADMAP-72H.md), current slice 1–2h honest.
 Play: Godot 4.8, open project/project.godot, F5. See PLAY-INSTRUCTIONS.md. Licences: ASSET-LICENCES.md (CC0/original only, no GTA assets).
+
+## Lusaka 2070 v7 — audit bug-fix pass (15 Dec 2026)
+- Suspension: bob now oscillates around the grounded base (was `+=` every physics frame — unbounded model drift); traffic cars bob too.
+- Jump: real gravity arc with coyote time + input buffering (was a 1-frame hop, velocity reset every frame). Scripted test jump peaks at 1.43m and lands on the road.
+- Car/player Y: ground plane top aligned to road surface (y=0.05); capsule/collision bottoms at origin; car vertical velocity separated from speed (was `-2 × speed` slam). Resting car/player y=0.050/0.051.
+- Collisions: 277 static colliders — Mint buildings grounded (centred origins were half-buried) + AABB colliders, covered cars, barriers, benches, planters, crates, barrels, lamps, trees, bollards, bins, solar posts, EV chargers, maglev pillars, facades. Traffic/police on layer 8 so the player car actually hits them; crash damage only on horizontal impacts with cooldown (floor contact is not a crash).
+- Rooftops: tanks/AC/antennas at each procedural building's real roof height (was fixed y — floating/buried). Windows on all four faces, lit/curtained/dark mix, below roofline; interior-mapping rooms now sit on the real Mint facades (were floating in mid-air).
+- Paint (G, K300) visibly tints the car through 8 named colours; Repair (F) actually repairs, priced by Repair stat, half price with your own workshop.
+- Character stats applied: Driving → accel/top speed, Charisma → mission rep/followers + talk bond, Repair → repair discount.
+- Save completeness: character/stats, paint, weather, radio, choice/bust state, player/car position+heading, camera, and exactly which evidence drives were taken (no refarming on load).
+- Settings sync: sliders reflect persisted values; every setting applied on load (was quality+volume only), HUD visibility restored.
+- Rename: project/export presets/docs now Lusaka 2070 (Web itch.io, Linux, Windows Desktop presets; export templates + store accounts still CEO-only).
+- Proof: `PHYSICS_TEST PASS … car_y=0.050 player_y=0.051 jump_max_y=1.430 susp_drift=0.0000 colliders=277 mint_faces=12`, `STRESS_TEST PASS`, proof/screenshot-v7-day.png.
