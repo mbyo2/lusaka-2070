@@ -115,6 +115,9 @@ var characters := [
  {"name":"MUTINTA THE EXECUTIVE","model":"executive","role":"Business mind — negotiation, income, boardroom revenge.","stat":"Driving ★★ · Charisma ★★★★ · Repair ★","drive":2,"charisma":4,"repair":1},
 ]
 var frames := 0
+var game_started := false
+var save_version := 2
+var world_bound := 118.0
 var rng := RandomNumberGenerator.new()
 var ai: AIBrain
 var dialogue: Label
@@ -248,6 +251,7 @@ func _ready() -> void:
 	if "--screenshot-day" in args: day_t = 0.38
 	ai = AIBrain.new(); add_child(ai); process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_environment(); _build_city(); _build_player(); _build_car(); _build_people(); _build_systems(); _build_hud(); _build_menu(); _build_char_select(); _load_settings(); _next_checkpoint()
+	if physics_test or stress_test or shot: loading.visible = false  # harness skips fake loading
 	if playthrough:
 		# capture on software renderer: honest low settings (also shown in SETTINGS tour)
 		sun.shadow_enabled = false
@@ -666,8 +670,12 @@ func _repair_car() -> void:
 	dialogue.text = "Repaired to 100%% for K%d%s. Back to the revenge." % [cost, " (own workshop discount)" if businesses.any(func(b): return b.name == "Repair workshop") else ""]
 	_sfx("mission_complete"); Input.start_joy_vibration(0, 0.4, 0.7, 0.25)
 
-func _save_game() -> void:
+func _save_path(slot:String="manual") -> String:
+	if physics_test or stress_test: return "user://lusaka2070_test_save.cfg"
+	return "user://lusaka2070_autosave.cfg" if slot=="auto" else "user://lusaka2070_save.cfg"
+func _save_game(slot:String="manual") -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("save","version",save_version)
 	for k in ["cash","reputation","wanted","followers","mission_idx","xp","level","targets_exposed","car_health","day_t"]:
 		cfg.set_value("save", k, get(k))
 	cfg.set_value("save","businesses", businesses)
@@ -682,15 +690,22 @@ func _save_game() -> void:
 	cfg.set_value("save","player_pos", player.global_position); cfg.set_value("save","car_pos", car.global_position)
 	cfg.set_value("save","cam_yaw", cam_yaw); cfg.set_value("save","cam_pitch", cam_pitch)
 	cfg.set_value("save","evidence_taken", evidence.map(func(e): return bool(e.taken)))
-	cfg.save("user://lusaka2070_save.cfg"); _sfx("ui_click")
-func _load_game() -> void:
+	var err := cfg.save(_save_path(slot))
+	if err != OK: dialogue.text = "Save failed (error %d) — progress not written." % err
+	_sfx("ui_click")
+func _load_game(slot:String="manual") -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load("user://lusaka2070_save.cfg") != OK:
+	if cfg.load(_save_path(slot)) != OK and cfg.load(_save_path("auto")) != OK:
 		dialogue.text = "No save found yet — finish a mission to autosave."; return
 	for k in ["cash","reputation","wanted","followers","mission_idx","xp","level","targets_exposed","car_health","day_t"]:
 		set(k, cfg.get_value("save", k, get(k)))
-	businesses = cfg.get_value("save","businesses",[])
-	relationships = cfg.get_value("save","relationships", relationships)
+	mission_idx = clampi(mission_idx, 0, missions.size()+50); cash=maxi(0,cash); wanted=clampi(wanted,0,5); followers=maxi(0,followers); reputation=maxi(0,reputation); level=clampi(level,1,99); car_health=clampf(car_health,0,100); day_t=clampf(day_t,0,1)
+	var raw_biz = cfg.get_value("save","businesses",[])
+	businesses = raw_biz if raw_biz is Array else []
+	businesses = businesses.filter(func(b): return b is Dictionary and b.has("name"))
+	var raw_rel = cfg.get_value("save","relationships", {})
+	if raw_rel is Dictionary:
+		for k in relationships: relationships[k]=clampi(int(raw_rel.get(k,relationships[k])),0,100)
 	heat = float(cfg.get_value("save","heat", 0.0)); evidence_found = int(cfg.get_value("save","evidence_found", 0))
 	paint_idx = int(cfg.get_value("save","paint_idx", 0)); _apply_paint()
 	weather = str(cfg.get_value("save","weather", "clear")); weather_t = float(cfg.get_value("save","weather_t", 0.0))
@@ -906,6 +921,7 @@ func _highlight_character(i:int) -> void:
 	_sfx("ui_click")
 
 func _confirm_character() -> void:
+	game_started = true
 	_apply_character(char_idx, true)
 
 func _apply_character(i:int, announce:=true) -> void:
@@ -962,16 +978,19 @@ func _input(event: InputEvent) -> void:
 		for n in npcs:
 			var d: float = player.global_position.distance_to(n.node.position)
 			if d < bd: bd = d; best = n
+		if best.is_empty():
+			dialogue.text = "Nobody close enough to talk to — walk up to someone first."; return
 		var npc_name: String = best.get("name", "Chanda")
 		if relationships.has(npc_name): relationships[npc_name] = mini(100, relationships[npc_name] + 1 + _char_stat("charisma")/2)
 		ai.talk(npc_name, "Hello, any work or advice?", {"cash": cash, "mission": mission_idx}, func(reply: String, mode: String) -> void:
 			dialogue.text = "%s (%s, bond %d): %s" % [npc_name, mode, relationships.get(npc_name,0), reply])
 	if event is InputEventKey and event.pressed and event.keycode in [KEY_ESCAPE, KEY_M]:
+		if (char_select and char_select.visible) or (loading and loading.visible): return
 		_toggle_menu(); return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_H:
 		settings.hud = not settings.hud; hud.visible = settings.hud; mission_label.visible = settings.hud; _save_settings()
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F5:
-		_save_game(); dialogue.text = "Saved — checkpoint written."
+		_save_game("manual"); dialogue.text = "Saved — checkpoint written."
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F9:
 		_load_game()
 	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
@@ -1002,13 +1021,17 @@ func _input(event: InputEvent) -> void:
 			dialogue.text = "You took K800 hush money. Cash up, trust bleeds. Mr Phiri deserved better."
 	if event is InputEventKey and event.pressed and event.keycode == KEY_E:
 		if in_car:
-			in_car = false; player.visible = true
+			if abs(car_speed) > 3.0:
+				dialogue.text = "Too fast to jump out — brake first (Space)."; return
+			in_car = false; player.visible = true; car_speed = 0.0
 			player.global_position = car.global_position + Vector3(2.2,0.05,0); player_vy = 0.0
 		elif player.global_position.distance_to(car.global_position) < 4.0:
 			in_car = true; player.visible = false
 
 func _physics_process(delta: float) -> void:
 	frames += 1
+	if get_tree().paused and not playthrough:
+		return  # real pause: world, missions, income, police all freeze under menu
 	if loading and loading.visible:
 		loading_t += delta
 		var load_dur := 6.0 if playthrough else 2.8
@@ -1018,6 +1041,9 @@ func _physics_process(delta: float) -> void:
 			loading.visible = false
 			if not demo and not shot and not physics_test and not stress_test:
 				char_select.visible = true; _highlight_character(0)
+	if (loading and loading.visible) or (char_select and char_select.visible):
+		if playthrough: _pt_update(delta)
+		return  # no moving/completing missions behind loading or character select
 	if playthrough:
 		_pt_update(delta)
 		_pt_world_visible(not (loading.visible or char_select.visible or menu.visible))
@@ -1208,6 +1234,12 @@ func _physics_process(delta: float) -> void:
 	if player.global_position.y < -5.0: player.global_position = Vector3(2,0.4,24); player_vy = 0.0
 	if car.global_position.y < -0.02: car.global_position.y = 0.05; car_vy = 0.0  # anti-clip lift to road top
 	if car.global_position.y > 3.0: car.global_position.y = 0.05; car.velocity = Vector3.ZERO; car_speed = 0.0; car_vy = 0.0  # anti-launch cap
+	# world bounds: Matero/CBD slice edge is a soft wall, not driving on air
+	for body in [player, car]:
+		body.global_position.x = clampf(body.global_position.x, -world_bound, world_bound)
+		body.global_position.z = clampf(body.global_position.z, -world_bound, world_bound)
+	if heat >= 85.0 and wanted < 3: wanted = 3
+	elif heat >= 60.0 and wanted < 2: wanted = 2
 	for t in traffic:
 		if abs(t.node.position.z) > 105:
 			t.node.position.z = player.global_position.z - 95.0 * t.dir  # respawn proximity, density over scale
@@ -1236,7 +1268,10 @@ func _physics_process(delta: float) -> void:
 			dialogue.text += "Movement: %d followers, rep %d. Syndicate offers hush money — press 1 EXPOSE / 2 TAKE K800." % [followers, reputation]
 			choice_pending = true
 			Input.start_joy_vibration(0, 0.6, 0.9, 0.35)
-			mission_idx += 1; _next_checkpoint(); _save_game(); _sfx("mission_complete")
+			mission_idx += 1
+			if mission_idx == 8:
+				dialogue.text += " CHAPTERS 1-5 COMPLETE — Daylight ending: %d targets exposed, %d followers. Election Day 2070 (Ch6-10) continues in free-roam jobs; your save carries forward." % [targets_exposed, followers]
+			_next_checkpoint(); _save_game("auto"); _sfx("mission_complete")
 	# camera follow
 	var focus := car.global_position if in_car else player.global_position
 	var dist := 13.0 if in_car else 8.0
@@ -1297,7 +1332,7 @@ func _physics_process(delta: float) -> void:
 		evidence[0].taken = true; evidence[0].node.visible = false; evidence_found = 1
 		weather = "rain"; car.global_position = Vector3(5,0.05,5); car_heading = 1.2
 		settings.volume = 0.33; settings.sensitivity = 1.7; settings.traffic = 0.6; _save_settings()
-		_save_game()
+		_save_game("auto")
 		cash = 0; paint_idx = 0; _apply_paint(); _apply_character(0, false)
 		evidence[0].taken = false; evidence[0].node.visible = true; evidence_found = 0
 		weather = "clear"; car.global_position = Vector3(-2,0.05,18); car_heading = 0.0
@@ -1313,7 +1348,7 @@ func _physics_process(delta: float) -> void:
 		evidence[0].taken = false; evidence[0].node.visible = true; evidence_found = 0
 		weather = "clear"; car.global_position = Vector3(-2,0.05,18); car.rotation.y = 0.0; car_heading = 0.0
 		settings.volume = 0.8; settings.sensitivity = 1.0; settings.traffic = 1.0; _save_settings(); _sync_settings_ui()
-		DirAccess.remove_absolute(OS.get_user_data_dir() + "/lusaka2070_save.cfg")
+		DirAccess.remove_absolute(OS.get_user_data_dir() + "/lusaka2070_test_save.cfg")  # never delete player save in tests
 	if physics_test and frames == 20:
 		jump_buffer_t = 0.15  # scripted jump: prove a real arc, not a 1-frame hop
 	if physics_test and frames == 150:
@@ -1456,7 +1491,7 @@ func _pt_update(delta: float) -> void:
 		if cash >= 900 and paint_idx == 0 and t > 300.0 and _pt_once("cosmetic"):
 			cash -= 300; paint_idx = (paint_idx + 1) % paint_colors.size(); _apply_paint()
 			dialogue.text = "Paint fitted: %s (K300). No loot boxes, no pay-to-win." % paint_names[paint_idx]
-		if t >= 240.0 and _pt_once("save"): _save_game(); dialogue.text = "Saved — checkpoint written (F5)."
+		if t >= 240.0 and _pt_once("save"): _save_game("manual"); dialogue.text = "Saved — checkpoint written (F5)."
 		if t >= 360.0 and _pt_once("hud_off"):
 			settings.hud = false; hud.visible = false; mission_label.visible = false
 		if t >= 375.0 and _pt_once("hud_on"):

@@ -3,8 +3,9 @@ config_version=5
 
 [application]
 config/name="Lusaka 2070"
-config/description="Pa Lusaka 2070 — Chileshe of Matero makes every corrupt name pay. Original revenge open-street game, Godot 4.8, CC0 assets."
+config/description="Pa Lusaka 2070 — Chileshe of Matero makes every corrupt name pay. Original revenge open-street game, Godot 4.8, CC0 assets. No loot boxes, no pay-to-win.."
 run/main_scene="res://main.tscn"
+config/icon="res://icon.png"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [display]
